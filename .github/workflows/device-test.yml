@@ -29,7 +29,7 @@ jobs:
           python3 - <<'PY'
           from pathlib import Path
           import shutil, re, json
-          src=Path('candidate/lite'); dst=Path('site/lite')
+          src=Path('candidate/lite'); dst=Path('site/device-v01')
           dst.mkdir(parents=True,exist_ok=True)
           for name in ['index.html','offline.html','manifest.webmanifest','sw.mjs']:
               shutil.copyfile(src/name,dst/name)
@@ -63,8 +63,8 @@ jobs:
           keys=['tripoh-private-spending-v1','tripoh-outbox-v1','tripoh-offline-v1','tripoh-offline-selection-change','tripoh-fx-v1-','tripoh-fx-default-v1-','tripoh-ui-preferences-v1','tripoh-home-install-confirmed-v1','tripoh-pwa-shell:']
           for p in list((dst/'src').glob('*.mjs'))+list(dst.glob('*.html'))+[dst/'sw.mjs']:
               a=p.read_text()
-              for key in keys: a=a.replace(key,key.replace('tripoh-','tripoh-device-test-',1))
-              a=a.replace('multi-013-cover','device-test-v01')
+              for key in keys: a=a.replace(key,key.replace('tripoh-','tripoh-device-test-r3-',1))
+              a=a.replace('multi-013-cover','device-test-v01-r3')
               p.write_text(a)
           csp="<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; worker-src 'self' blob:; manifest-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'\">"
           for p in dst.glob('*.html'):
@@ -73,11 +73,11 @@ jobs:
                   a,n=re.subn(r'(<body[^>]*>)',r'\1'+'<div style="position:relative;z-index:99999;background:#ffea8b;color:#442d00;padding:6px;text-align:center;font-size:12px;font-weight:bold">격리 시험 v0.1 · 가상 자료 전용 · 운영 DB 미연결</div>',a,count=1,flags=re.I); assert n==1
               p.write_text(a)
           p=dst/'manifest.webmanifest'; m=json.loads(p.read_text()); m.update(name='TripOh v0.1 시험',short_name='TripOh 시험',id='./',scope='./',start_url='./index.html'); m.pop('share_target',None); p.write_text(json.dumps(m,ensure_ascii=False))
-          Path('site/index.html').write_text('<!doctype html><html lang="ko"><meta charset="utf-8"><title>TripOh 시험</title><a href="lite/">격리 시험 v0.1 시작</a></html>')
+          Path('site/index.html').write_text('<!doctype html><html lang="ko"><meta charset="utf-8"><title>TripOh 시험</title><a href="device-v01/">격리 시험 v0.1 시작</a></html>')
           print('150 original cover bytes verified; only local fixture config; no production deployment')
           PY
-          cat > site/lite/src/trial-db.mjs <<'EOF'
-          const KEY='tripoh-v01-device-test-db-v1';
+          cat > site/device-v01/src/trial-db.mjs <<'EOF'
+          const KEY='tripoh-v01-device-test-db-v3';
           class Timestamp { constructor(seconds,nanoseconds=0){this.seconds=seconds;this.nanoseconds=nanoseconds;} static fromMillis(ms){return new Timestamp(Math.floor(ms/1000),(ms%1000)*1e6);} static now(){return this.fromMillis(Date.now());} static fromDate(d){return this.fromMillis(d.getTime());} toMillis(){return this.seconds*1000+this.nanoseconds/1e6;} toDate(){return new Date(this.toMillis());} }
           const clone=x=>x===undefined?undefined:JSON.parse(JSON.stringify(x),(_,v)=>v&&typeof v==='object'&&Number.isFinite(v.seconds)&&Number.isFinite(v.nanoseconds)&&Object.keys(v).length===2?new Timestamp(v.seconds,v.nanoseconds):v);
           const day=n=>{let d=new Date();d.setDate(d.getDate()+n);return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');};
@@ -101,15 +101,15 @@ jobs:
             return {db,f};
           }
           EOF
-          node --check site/lite/src/trial-db.mjs
-          node --check site/lite/src/firebase-adapter.mjs
+          node --check site/device-v01/src/trial-db.mjs
+          node --check site/device-v01/src/firebase-adapter.mjs
           node --input-type=module <<'JS'
           globalThis.localStorage={getItem:()=>null,setItem:()=>{}};
-          const {createTrialDB}=await import('./site/lite/src/trial-db.mjs');
+          const {createTrialDB}=await import('./site/device-v01/src/trial-db.mjs');
           const {db,f}=createTrialDB();const trips=f.collection(db,'trips');
           if((await f.getDocsFromServer(trips)).size!==2)throw Error('fixture failed');
           const r=f.doc(trips,'synthetic-test');await f.setDoc(r,{name:'test'});if(!(await f.getDocFromServer(r)).exists())throw Error('write failed');await f.deleteDoc(r);console.log('fixture smoke passed');
-          const {connect}=await import('./site/lite/src/firebase-adapter.mjs'); const api=await connect({}); if((await api.groups()).length!==1)throw Error('adapter groups failed'); console.log('adapter groups smoke passed');
+          const {connect}=await import('./site/device-v01/src/firebase-adapter.mjs'); const api=await connect({}); if((await api.groups()).length!==1)throw Error('adapter groups failed'); console.log('adapter groups smoke passed');
           JS
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3

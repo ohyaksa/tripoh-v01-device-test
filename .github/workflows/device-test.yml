@@ -45,7 +45,8 @@ jobs:
           (dst/'firebase-config.mjs').write_text("export default Object.freeze({projectId:'tripoh-v01-device-test-local',kakaoJavascriptKey:''});\n")
           p=dst/'src/firebase-adapter.mjs'; a=p.read_text()
           st=a.index('  checkConfig(config);'); en=a.index('  async function requireMaster()')
-          replacement="""  const {db,f}=createTrialDB();
+          replacement="""  const {db:f,f:db}=createTrialDB();
+            const ref=(...p)=>db.doc(f,...p); const from=async r=>{const s=await db.getDocFromServer(r);return s.exists()?s.data():null;};
             let logged=true; const listeners=new Set();
             const user={role:'master',email:'trial@example.invalid',uid:'tripoh-v01-trial-master',name:'가상 관리자',accountingName:'가상 관리자'};
             async function session(){if(!logged)throw Error('시험 로그인 필요');return user;}
@@ -81,7 +82,7 @@ jobs:
           const clone=x=>x===undefined?undefined:JSON.parse(JSON.stringify(x),(_,v)=>v&&typeof v==='object'&&Number.isFinite(v.seconds)&&Number.isFinite(v.nanoseconds)&&Object.keys(v).length===2?new Timestamp(v.seconds,v.nanoseconds):v);
           const day=n=>{let d=new Date();d.setDate(d.getDate()+n);return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');};
           const gid='a'.repeat(48);
-          const seed=()=>({['groups/'+gid]:{name:'가상 그룹',masterParticipates:true,representativeMemberIds:[]},'trips/trial-upcoming':{groupId:gid,name:'가상 제주 여행',scope:'domestic',region:'제주도',area:'제주시',country:'',start:day(10),end:day(11),people:2,status:'계획중',scheduleRevision:0},'trips/trial-completed':{groupId:gid,name:'가상 완료 여행',scope:'domestic',region:'경기도',area:'용인시',country:'',start:day(-20),end:day(-19),people:2,status:'일정완료',scheduleRevision:0},'trips/trial-upcoming/schedules/trial-schedule':{day:1,time:'10:00',place:'가상 식당',category:'식당',budgetCategory:'식당',budget:5000,address:'',phone:'',lat:null,lng:null,memo:'가상 메모',expenseMemo:'',done:false}});
+          const seed=()=>({['groups/'+gid]:{name:'가상 그룹',masterParticipates:true,representativeMemberIds:[]},'trips/trial-upcoming':{groupId:gid,name:'가상 제주 여행',scope:'domestic',region:'제주도',area:'제주시',country:'',start:day(10),end:day(11),people:2,status:'계획중',scheduleRevision:0},'trips/trial-completed':{groupId:gid,name:'가상 완료 여행',scope:'domestic',region:'경기도',area:'용인시',country:'',start:day(-20),end:day(-19),people:2,status:'여행완료',scheduleRevision:0},'trips/trial-upcoming/schedules/trial-schedule':{day:1,time:'10:00',place:'가상 식당',category:'식당',budgetCategory:'식당',budget:5000,address:'',phone:'',lat:null,lng:null,memo:'가상 메모',expenseMemo:'',done:false}});
           export function createTrialDB(){
             let state;try{let s=localStorage.getItem(KEY);state=s?clone(JSON.parse(s)):seed();}catch{state=seed();}
             const db={path:''}, watchers=new Set();let queue=Promise.resolve();
@@ -108,6 +109,7 @@ jobs:
           const {db,f}=createTrialDB();const trips=f.collection(db,'trips');
           if((await f.getDocsFromServer(trips)).size!==2)throw Error('fixture failed');
           const r=f.doc(trips,'synthetic-test');await f.setDoc(r,{name:'test'});if(!(await f.getDocFromServer(r)).exists())throw Error('write failed');await f.deleteDoc(r);console.log('fixture smoke passed');
+          const {connect}=await import('./site/lite/src/firebase-adapter.mjs'); const api=await connect({}); if((await api.groups()).length!==1)throw Error('adapter groups failed'); console.log('adapter groups smoke passed');
           JS
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3

@@ -1,0 +1,118 @@
+name: Isolated v0.1 device test
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: device-test-pages
+  cancel-in-progress: false
+jobs:
+  trial:
+    runs-on: ubuntu-latest
+    environment: github-pages
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: ohyaksa/tripoh
+          ref: 9d442cd860f25ab7272e80de7c224ed0605e6d1c
+          path: candidate
+          persist-credentials: false
+      - name: Build offline-local test package
+        shell: bash
+        run: |
+          set -eu
+          test "$(git -C candidate rev-parse HEAD)" = 9d442cd860f25ab7272e80de7c224ed0605e6d1c
+          python3 - <<'PY'
+          from pathlib import Path
+          import shutil, re, json
+          src=Path('candidate/lite'); dst=Path('site/lite')
+          dst.mkdir(parents=True,exist_ok=True)
+          for name in ['index.html','offline.html','manifest.webmanifest','sw.mjs']:
+              shutil.copyfile(src/name,dst/name)
+          (dst/'src').mkdir(); (dst/'icons/covers').mkdir(parents=True)
+          for p in (src/'src').glob('*.mjs'):
+              shutil.copyfile(p,dst/'src'/p.name)
+          for name in ['tripoh-180.png','tripoh-192.png','tripoh-512.png','tripoh-maskable-512.png','tripoh-invite.jpg','tripoh-gift.svg']:
+              shutil.copyfile(src/'icons'/name,dst/'icons'/name)
+          for i in range(1,151):
+              name=f'{i:03}.webp'; p=src/'icons/covers'/name; q=dst/'icons/covers'/name
+              shutil.copyfile(p,q); assert p.read_bytes()==q.read_bytes()
+          assert len(list((dst/'icons/covers').glob('*.webp')))==150
+          (dst/'firebase-config.mjs').write_text("export default Object.freeze({projectId:'tripoh-v01-device-test-local',kakaoJavascriptKey:''});\n")
+          p=dst/'src/firebase-adapter.mjs'; a=p.read_text()
+          st=a.index('  checkConfig(config);'); en=a.index('  async function requireMaster()')
+          replacement="""  const {db,f}=createTrialDB();
+            let logged=true; const listeners=new Set();
+            const user={role:'master',email:'trial@example.invalid',uid:'tripoh-v01-trial-master',name:'가상 관리자',accountingName:'가상 관리자'};
+            async function session(){if(!logged)throw Error('시험 로그인 필요');return user;}
+          """
+          a="import {createTrialDB} from './trial-db.mjs';\n"+a[:st]+replacement+a[en:]
+          old='watch: cb=>auth.onAuthStateChanged(a,cb),'
+          assert old in a
+          a=a.replace(old,'watch: cb=>{listeners.add(cb);queueMicrotask(()=>cb(logged?{uid:user.uid}:null));return ()=>listeners.delete(cb);},')
+          old='login:()=>auth.signInWithPopup(a,new auth.GoogleAuthProvider()),logout:()=>auth.signOut(a),session,'
+          assert old in a
+          a=a.replace(old,'login:async()=>{logged=true;for(const cb of listeners)cb({uid:user.uid});},logout:async()=>{logged=false;for(const cb of listeners)cb(null);},session,')
+          assert 'gstatic.com' not in a and 'auth.' not in a
+          p.write_text(a)
+          keys=['tripoh-private-spending-v1','tripoh-outbox-v1','tripoh-offline-v1','tripoh-offline-selection-change','tripoh-fx-v1-','tripoh-fx-default-v1-','tripoh-ui-preferences-v1','tripoh-home-install-confirmed-v1','tripoh-pwa-shell:']
+          for p in list((dst/'src').glob('*.mjs'))+list(dst.glob('*.html'))+[dst/'sw.mjs']:
+              a=p.read_text()
+              for key in keys: a=a.replace(key,key.replace('tripoh-','tripoh-device-test-',1))
+              a=a.replace('multi-013-cover','device-test-v01')
+              p.write_text(a)
+          csp="<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; worker-src 'self' blob:; manifest-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'\">"
+          for p in dst.glob('*.html'):
+              a=p.read_text(); a,n=re.subn(r'(<head[^>]*>)',r'\1'+csp,a,count=1,flags=re.I); assert n==1
+              if p.name=='index.html':
+                  a,n=re.subn(r'(<body[^>]*>)',r'\1'+'<div style="position:relative;z-index:99999;background:#ffea8b;color:#442d00;padding:6px;text-align:center;font-size:12px;font-weight:bold">격리 시험 v0.1 · 가상 자료 전용 · 운영 DB 미연결</div>',a,count=1,flags=re.I); assert n==1
+              p.write_text(a)
+          p=dst/'manifest.webmanifest'; m=json.loads(p.read_text()); m.update(name='TripOh v0.1 시험',short_name='TripOh 시험',id='./',scope='./',start_url='./index.html'); m.pop('share_target',None); p.write_text(json.dumps(m,ensure_ascii=False))
+          Path('site/index.html').write_text('<!doctype html><html lang="ko"><meta charset="utf-8"><title>TripOh 시험</title><a href="lite/">격리 시험 v0.1 시작</a></html>')
+          print('150 original cover bytes verified; only local fixture config; no production deployment')
+          PY
+          cat > site/lite/src/trial-db.mjs <<'EOF'
+          const KEY='tripoh-v01-device-test-db-v1';
+          class Timestamp { constructor(seconds,nanoseconds=0){this.seconds=seconds;this.nanoseconds=nanoseconds;} static fromMillis(ms){return new Timestamp(Math.floor(ms/1000),(ms%1000)*1e6);} static now(){return this.fromMillis(Date.now());} static fromDate(d){return this.fromMillis(d.getTime());} toMillis(){return this.seconds*1000+this.nanoseconds/1e6;} toDate(){return new Date(this.toMillis());} }
+          const clone=x=>x===undefined?undefined:JSON.parse(JSON.stringify(x),(_,v)=>v&&typeof v==='object'&&Number.isFinite(v.seconds)&&Number.isFinite(v.nanoseconds)&&Object.keys(v).length===2?new Timestamp(v.seconds,v.nanoseconds):v);
+          const day=n=>{let d=new Date();d.setDate(d.getDate()+n);return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');};
+          const gid='a'.repeat(48);
+          const seed=()=>({['groups/'+gid]:{name:'가상 그룹',masterParticipates:true,representativeMemberIds:[]},'trips/trial-upcoming':{groupId:gid,name:'가상 제주 여행',scope:'domestic',region:'제주도',area:'제주시',country:'',start:day(10),end:day(11),people:2,status:'계획중',scheduleRevision:0},'trips/trial-completed':{groupId:gid,name:'가상 완료 여행',scope:'domestic',region:'경기도',area:'용인시',country:'',start:day(-20),end:day(-19),people:2,status:'일정완료',scheduleRevision:0},'trips/trial-upcoming/schedules/trial-schedule':{day:1,time:'10:00',place:'가상 식당',category:'식당',budgetCategory:'식당',budget:5000,address:'',phone:'',lat:null,lng:null,memo:'가상 메모',expenseMemo:'',done:false}});
+          export function createTrialDB(){
+            let state;try{let s=localStorage.getItem(KEY);state=s?clone(JSON.parse(s)):seed();}catch{state=seed();}
+            const db={path:''}, watchers=new Set();let queue=Promise.resolve();
+            const online=()=>{if(typeof navigator!=='undefined'&&navigator.onLine===false)throw Object.assign(new Error('오프라인 시험'),{code:'unavailable'});};
+            const path=(r,...xs)=>[r?.path,...xs].filter(Boolean).join('/');
+            const ref=(kind,p)=>({kind,path:p,id:p.split('/').at(-1)});
+            const snap=(r,s=state)=>({id:r.id,ref:r,exists:()=>Object.hasOwn(s,r.path),data:()=>clone(s[r.path]),metadata:{fromCache:false,hasPendingWrites:false}});
+            const cmp=(a,b)=>a===b?0:a==null?-1:b==null?1:a<b?-1:1;
+            const field=(r,s,k)=>k==='__name__'?r.id:k.split('.').reduce((a,x)=>a?.[x],s[r.path]);
+            const list=(r,s=state)=>{let rows=Object.keys(s).filter(p=>p.startsWith(r.path+'/')&&!p.slice(r.path.length+1).includes('/')).map(p=>ref('doc',p));let q=r.clauses||[], orders=q.filter(c=>c.t==='orderBy');for(const c of q.filter(c=>c.t==='where')) rows=rows.filter(x=>{let v=field(x,s,c.a[0]),b=c.a[2],z=cmp(v,b);return ({'==':z===0,'!=':z!==0,'<':z<0,'<=':z<=0,'>':z>0,'>=':z>=0,'in':Array.isArray(b)&&b.includes(v),'array-contains':Array.isArray(v)&&v.includes(b)})[c.a[1]];});rows.sort((a,b)=>{for(const c of orders){let z=cmp(field(a,s,c.a[0]),field(b,s,c.a[0]));if(z)return c.a[1]==='desc'?-z:z;}return cmp(a.id,b.id);});for(const c of q){if(c.t==='limit')rows=rows.slice(0,c.a[0]);if(['startAfter','startAt','endAt'].includes(c.t)){let k=orders[0]?.a[0]||'__name__';let v=c.a[0]?.id??c.a[0];rows=rows.filter(x=>{let z=cmp(field(x,s,k),v);return c.t==='startAfter'?z>0:c.t==='startAt'?z>=0:z<=0;});}}let docs=rows.map(x=>snap(x,s));return {docs,size:docs.length,empty:!docs.length,forEach:fn=>docs.forEach(fn),metadata:{fromCache:false,hasPendingWrites:false}};};
+            const save=()=>{localStorage.setItem(KEY,JSON.stringify(state));for(const w of watchers)queueMicrotask(()=>w.cb(w.r.kind==='doc'?snap(w.r):list(w.r)));};
+            const set=(s,r,v,opt)=>{s[r.path]=opt?.merge?{...s[r.path],...clone(v)}:clone(v);};
+            const update=(s,r,v)=>{if(!Object.hasOwn(s,r.path))throw Error('시험 문서 없음');set(s,r,v,{merge:true});};
+            const f={Timestamp,serverTimestamp:()=>Timestamp.now(),documentId:()=> '__name__',collection:(r,...xs)=>ref('collection',path(r,...xs)),doc:(r,...xs)=>ref('doc',path(r,...(xs.length?xs:[crypto.randomUUID()]))),query:(r,...clauses)=>({...r,clauses:[...(r.clauses||[]),...clauses]}),getDocFromServer:async r=>{online();return snap(r);},getDocsFromServer:async r=>{online();return list(r);},getDoc:async r=>snap(r),getDocs:async r=>list(r),setDoc:async(r,v,o)=>{online();set(state,r,v,o);save();},updateDoc:async(r,v)=>{online();update(state,r,v);save();},deleteDoc:async r=>{online();delete state[r.path];save();},onSnapshot:(r,...args)=>{let cb=args.find(x=>typeof x==='function');let w={r,cb};watchers.add(w);queueMicrotask(()=>cb(r.kind==='doc'?snap(r):list(r)));return()=>watchers.delete(w);},runTransaction:(_db,fn)=>{const task=queue.then(async()=>{online();const s=clone(state);const result=await fn({get:async r=>r.kind==='doc'?snap(r,s):list(r,s),set:(r,v,o)=>set(s,r,v,o),update:(r,v)=>update(s,r,v),delete:r=>delete s[r.path]});state=s;save();return result;});queue=task.catch(()=>{});return task;}};
+            for(const t of ['where','orderBy','limit','startAt','startAfter','endAt'])f[t]=(...a)=>({t,a});
+            return {db,f};
+          }
+          EOF
+          node --check site/lite/src/trial-db.mjs
+          node --check site/lite/src/firebase-adapter.mjs
+          node --input-type=module <<'JS'
+          globalThis.localStorage={getItem:()=>null,setItem:()=>{}};
+          const {createTrialDB}=await import('./site/lite/src/trial-db.mjs');
+          const {db,f}=createTrialDB();const trips=f.collection(db,'trips');
+          if((await f.getDocsFromServer(trips)).size!==2)throw Error('fixture failed');
+          const r=f.doc(trips,'synthetic-test');await f.setDoc(r,{name:'test'});if(!(await f.getDocFromServer(r)).exists())throw Error('write failed');await f.deleteDoc(r);console.log('fixture smoke passed');
+          JS
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+      - name: Deploy isolated Pages only
+        id: deployment
+        uses: actions/deploy-pages@v4
